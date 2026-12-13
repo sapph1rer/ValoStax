@@ -1,0 +1,21 @@
+[package]
+name = "valostax-core"
+version = "0.1.0"
+edition = "2024"
+description = "Riot/Valorant client for the ValoStax Android app, exposed over JNI as JSON strings"
+
+[lib]
+name = "valostax"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21"
+serde_json = "1"
+flate2 = "1"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

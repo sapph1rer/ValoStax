@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+core/target/
+app/src/main/jniLibs/
+.idea/
+keystore/
+local.properties
+*.jks
+Screenshot/
+login-screenshot.png

@@ -1,0 +1,271 @@
+package app.valostax
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.webkit.CookieManager
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.Locale
+import kotlin.concurrent.thread
+
+// ───────────────────────────── language ─────────────────────────────
+
+/** "" follows the phone. */
+val LANGUAGES = listOf("", "en", "es", "ru", "th")
+
+/** This context with the language chosen in the app's settings, if any. */
+fun Context.localized(): Context {
+    val tag = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lang", "").orEmpty()
+    if (tag.isEmpty()) return this
+    val cfg = Configuration(resources.configuration)
+    cfg.setLocale(Locale.forLanguageTag(tag))
+    return createConfigurationContext(cfg)
+}
+
+// ───────────────────────────── disk cache ─────────────────────────────
+
+object DiskCache {
+    /** Where skin pictures and videos come from; nothing else is downloaded. */
+    private val TRUSTED = listOf("valorant-api.com", "riotcdn.net", "riotgames.com")
+    private const val MAX_BYTES = 80L * 1024 * 1024
+
+    private fun name(url: String) = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+    fun dir(ctx: Context, kind: String) = File(ctx.cacheDir, kind).apply { mkdirs() }
+    fun file(ctx: Context, kind: String, url: String, ext: String = "") = File(dir(ctx, kind), name(url) + ext)
+
+    /** The cached copy of a URL, downloading it first if needed. Blocking. */
+    fun fetch(ctx: Context, kind: String, url: String, ext: String = ""): File {
+        val f = file(ctx, kind, url, ext)
+        if (f.length() > 0) return f
+        // Write to a temp file first so a cut download is never mistaken for a cached one.
+        val tmp = File(f.path + ".part")
+        val u = URL(url)
+        require(u.protocol == "https" && TRUSTED.any { u.host == it || u.host.endsWith(".$it") }) { "untrusted media host: ${u.host}" }
+        val conn = (u.openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000 }
+        try {
+            conn.inputStream.use { input ->
+                tmp.outputStream().use { out ->
+                    // Caps one file so a bad response can't fill the phone.
+                    val buf = ByteArray(64 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf).takeIf { it > 0 } ?: break
+                        total += n
+                        check(total <= MAX_BYTES) { "media file too large" }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            tmp.renameTo(f)
+        } finally {
+            conn.disconnect()
+            tmp.delete()
+        }
+        return f
+    }
+
+    fun size(ctx: Context, kind: String) = dir(ctx, kind).listFiles().orEmpty().sumOf { it.length() }
+    fun clear(ctx: Context, kind: String) = dir(ctx, kind).listFiles().orEmpty().forEach { it.delete() }
+}
+
+fun megabytes(bytes: Long) = "%.1f MB".format(bytes / 1_048_576.0)
+
+fun onCellular(ctx: Context): Boolean {
+    val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+}
+
+// ───────────────────────────── notifications ─────────────────────────────
+
+private const val CH_DAILY = "daily"
+private const val CH_WISH = "wishlist"
+private const val CH_NIGHT = "night"
+private const val JOB_ID = 1
+private val PREMIUM_UP = setOf("Premium", "Exclusive", "Ultra")
+
+object Notifier {
+    /** Runs the background check every few hours while any notification is on. */
+    fun schedule(ctx: Context, on: Boolean) {
+        val js = ctx.getSystemService(JobScheduler::class.java)
+        if (!on) return js.cancel(JOB_ID)
+        if (js.getPendingJob(JOB_ID) != null) return
+        js.schedule(
+            JobInfo.Builder(JOB_ID, ComponentName(ctx, CheckJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                // shortcut: polls every 3 h instead of firing right at the 00:00 UTC reset; good enough to catch each shop once.
+                .setPeriodic(3 * 60 * 60 * 1000L)
+                .setPersisted(true)
+                .build(),
+        )
+    }
+
+    fun allowed(ctx: Context) = Build.VERSION.SDK_INT < 33 ||
+        ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Logs in from the saved cookies, reads the shop, and posts what the settings ask for. Blocking.
+     * [force] ignores "already told the user today", for the settings page's test button.
+     * Returns how many notifications were posted.
+     */
+    fun check(base: Context, force: Boolean = false): Int {
+        val ctx = base.localized()
+        val prefs = Prefs(ctx)
+        val s = Settings(prefs)
+        if (!s.anyNotification || !allowed(ctx)) return 0
+        val cookies = CookieManager.getInstance().getCookie("https://auth.riotgames.com") ?: return 0
+        parse(Core.reauth(cookies))
+        val o = parse(Core.store())
+        prefs.saveDay(o.optJSONArray("daily") ?: org.json.JSONArray())
+        val store = parseStore(o, 0)
+        val today = LocalDate.now(ZoneOffset.UTC).toString()
+        val favs = prefs.set("favs")
+        var posted = 0
+        fun once(key: String, value: String, post: () -> Unit) {
+            if (!force && prefs.str(key) == value) return
+            prefs.putStr(key, value)
+            post()
+            posted++
+        }
+        val names = { list: List<Item> -> list.joinToString(", ") { it.name } }
+        if (s.notifyDaily && store.daily.isNotEmpty()) {
+            once("told.daily", today) { postDaily(ctx, store.daily, favs) }
+        }
+        val wanted = store.daily.filter { it.uuid in favs }.map { it to false } + store.night.filter { it.uuid in favs }.map { it to true }
+        if (s.notifyWishlist && wanted.isNotEmpty()) {
+            once("told.wish", today + wanted.joinToString { it.first.uuid }) { postWish(ctx, wanted) }
+        }
+        if (s.notifyNight && store.night.isNotEmpty()) {
+            once("told.night", store.night.joinToString { it.offerId ?: it.uuid }) {
+                val top = store.night.filter { it.tier in PREMIUM_UP }.sortedByDescending { tierRank(it.tier) }
+                // Without the highlight option the cards stay a surprise, as in the game.
+                val text = when {
+                    !s.nightPremiumOnly -> ctx.getString(R.string.n_night_text)
+                    top.isEmpty() -> ctx.getString(R.string.n_night_none)
+                    else -> ctx.getString(R.string.n_night_top, top.joinToString(", ") { "${it.name} (-${it.discount ?: 0}%)" })
+                }
+                val hero = if (s.nightPremiumOnly) top.firstOrNull() else null
+                post(ctx, 3, CH_NIGHT, ctx.getString(R.string.n_night_title), text, page = 2,
+                    style = android.app.Notification.BigTextStyle().bigText(text), largeIcon = hero?.let { square(ctx, it.icon) })
+            }
+        }
+        return posted
+    }
+
+    /** Most valuable first: the highlight is the rarest, priciest skin. */
+    private fun ranked(items: List<Item>) = items.sortedWith(compareByDescending<Item> { tierRank(it.tier) }.thenByDescending { it.vp ?: 0 })
+
+    private fun postDaily(ctx: Context, items: List<Item>, favs: Set<String>) {
+        val sorted = ranked(items)
+        val hero = sorted.first()
+        val total = items.sumOf { it.vp ?: 0 }
+        val text = ctx.getString(R.string.n_daily_hero, hero.name, hero.tier ?: "-")
+        // Expanded: one line per skin, a heart on the ones the user wants.
+        val inbox = android.app.Notification.InboxStyle().setSummaryText(ctx.getString(R.string.n_total_vp, fmt(total)))
+        sorted.forEach { inbox.addLine((if (it.uuid in favs) "♥ " else "") + "${it.name} · ${fmt(it.vp)} VP · ${it.tier ?: ""}") }
+        post(ctx, 1, CH_DAILY, ctx.getString(R.string.n_daily_title), text, page = 0, style = inbox, largeIcon = square(ctx, hero.icon))
+    }
+
+    private fun postWish(ctx: Context, wanted: List<Pair<Item, Boolean>>) {
+        val (first, night) = wanted.first()
+        val where = { it: Item, n: Boolean ->
+            if (n) ctx.getString(R.string.n_in_night, fmt(it.nightVp ?: it.vp), it.discount ?: 0) else ctx.getString(R.string.n_in_daily, fmt(it.vp))
+        }
+        val text = wanted.joinToString("\n") { (it, n) -> "${it.name} · ${where(it, n)}" }
+        // The skin itself, big: the reason this alert exists.
+        val picture = picture(ctx, first.icon)
+        val style = if (picture != null) {
+            android.app.Notification.BigPictureStyle().bigPicture(picture).setSummaryText(text)
+        } else {
+            android.app.Notification.BigTextStyle().bigText(text)
+        }
+        post(ctx, 2, CH_WISH, ctx.getString(R.string.n_wish_title), text, page = if (night) 2 else 0, style = style, largeIcon = square(ctx, first.icon))
+    }
+
+    private fun picture(ctx: Context, url: String?): android.graphics.Bitmap? =
+        url?.let { runCatching { android.graphics.BitmapFactory.decodeFile(DiskCache.fetch(ctx, "img", it).path) }.getOrNull() }
+
+    /** Skin renders are wide; a large icon is square, so centre the render on a clear square instead of cropping it. */
+    private fun square(ctx: Context, url: String?): android.graphics.Bitmap? {
+        val src = picture(ctx, url) ?: return null
+        val side = 256
+        val out = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        val scale = minOf(side.toFloat() / src.width, side.toFloat() / src.height)
+        val w = src.width * scale
+        val h = src.height * scale
+        android.graphics.Canvas(out).drawBitmap(src, null, android.graphics.RectF((side - w) / 2, (side - h) / 2, (side + w) / 2, (side + h) / 2),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return out
+    }
+
+    private fun channels(ctx: Context, nm: NotificationManager) {
+        nm.deleteNotificationChannel("shop") // the single channel of 0.2
+        nm.createNotificationChannels(listOf(
+            NotificationChannel(CH_DAILY, ctx.getString(R.string.n_daily), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CH_WISH, ctx.getString(R.string.n_wish), NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(CH_NIGHT, ctx.getString(R.string.n_night), NotificationManager.IMPORTANCE_HIGH),
+        ))
+    }
+
+    private fun post(ctx: Context, id: Int, channel: String, title: String, text: String, page: Int, style: android.app.Notification.Style, largeIcon: android.graphics.Bitmap?) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        channels(ctx, nm)
+        // Opens the store on the page the alert is about.
+        val open = android.content.Intent(ctx, MainActivity::class.java)
+            .putExtra(EXTRA_STORE_PAGE, page)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val tap = android.app.PendingIntent.getActivity(ctx, id, open, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(
+            id,
+            android.app.Notification.Builder(ctx, channel)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setColor(0xFFFF5757.toInt())
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(style)
+                .apply { largeIcon?.let { setLargeIcon(it) } }
+                .setContentIntent(tap)
+                .setAutoCancel(true)
+                .setCategory(android.app.Notification.CATEGORY_RECOMMENDATION)
+                .build(),
+        )
+    }
+}
+
+const val EXTRA_STORE_PAGE = "store_page"
+
+/** 1 (Select) to 5 (Ultra). */
+fun tierRank(tier: String?) = when (tier) {
+    "Select" -> 1
+    "Deluxe" -> 2
+    "Premium" -> 3
+    "Exclusive" -> 4
+    "Ultra" -> 5
+    else -> 2
+}
+
+class CheckJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        thread {
+            val ok = runCatching { Notifier.check(this) }.isSuccess
+            jobFinished(params, !ok)
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = true
+}
