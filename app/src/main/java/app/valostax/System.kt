@@ -37,12 +37,38 @@ fun Context.localized(): Context {
     return createConfigurationContext(cfg)
 }
 
+// ───────────────────────────── session ─────────────────────────────
+
+/** Riot tokens last about an hour; this renews one from the WebView's saved cookies instead of showing the login page again. */
+object RiotSession {
+    private var renewedAt = 0L
+
+    /** Blocking. False when there is no saved Riot session (signed out, or "stay signed in" was not ticked). */
+    @Synchronized
+    fun renew(): Boolean {
+        // Every tab expires at once; one renewal serves them all.
+        if (renewedAt != 0L && android.os.SystemClock.elapsedRealtime() - renewedAt < 60_000) return true
+        val cookies = CookieManager.getInstance().getCookie("https://auth.riotgames.com") ?: return false
+        return runCatching { parse(Core.reauth(cookies)) }.isSuccess.also { if (it) renewedAt = android.os.SystemClock.elapsedRealtime() }
+    }
+}
+
+/** Runs a core call; on an expired token, renews the session once and tries again. */
+fun <T> renewing(f: () -> T): T = try {
+    f()
+} catch (e: CoreError) {
+    if (e.expired && RiotSession.renew()) f() else throw e
+}
+
 // ───────────────────────────── disk cache ─────────────────────────────
 
 object DiskCache {
     /** Where skin pictures and videos come from; nothing else is downloaded. */
     private val TRUSTED = listOf("valorant-api.com", "riotcdn.net", "riotgames.com")
     private const val MAX_BYTES = 80L * 1024 * 1024
+
+    fun trusted(url: String) = runCatching { URL(url) }.getOrNull()
+        ?.let { u -> u.protocol == "https" && TRUSTED.any { u.host == it || u.host.endsWith(".$it") } } == true
 
     private fun name(url: String) = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
     fun dir(ctx: Context, kind: String) = File(ctx.cacheDir, kind).apply { mkdirs() }
@@ -55,7 +81,7 @@ object DiskCache {
         // Write to a temp file first so a cut download is never mistaken for a cached one.
         val tmp = File(f.path + ".part")
         val u = URL(url)
-        require(u.protocol == "https" && TRUSTED.any { u.host == it || u.host.endsWith(".$it") }) { "untrusted media host: ${u.host}" }
+        require(trusted(url)) { "untrusted media host: ${u.host}" }
         val conn = (u.openConnection() as java.net.HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000 }
         try {
             conn.inputStream.use { input ->
@@ -81,6 +107,54 @@ object DiskCache {
 
     fun size(ctx: Context, kind: String) = dir(ctx, kind).listFiles().orEmpty().sumOf { it.length() }
     fun clear(ctx: Context, kind: String) = dir(ctx, kind).listFiles().orEmpty().forEach { it.delete() }
+}
+
+/**
+ * Skin videos: streamed while they download, kept in a capped cache (least recently watched go first).
+ * Replaces the 0.5 cache, which downloaded whole files before playing and never shrank.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+object VideoCache {
+    const val MAX_BYTES = 150L * 1024 * 1024
+    private var cache: androidx.media3.datasource.cache.SimpleCache? = null
+
+    @Synchronized
+    private fun get(ctx: Context) = cache ?: androidx.media3.datasource.cache.SimpleCache(
+        File(ctx.cacheDir, "media"),
+        androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor(MAX_BYTES),
+        androidx.media3.database.StandaloneDatabaseProvider(ctx),
+    ).also {
+        cache = it
+        File(ctx.cacheDir, "video").deleteRecursively()
+    }
+
+    fun size(ctx: Context) = get(ctx.applicationContext).cacheSpace
+    fun clear(ctx: Context) = get(ctx.applicationContext).let { c -> c.keys.toList().forEach(c::removeResource) }
+
+    /** Whole video already on the phone, so it plays without mobile data. */
+    fun complete(ctx: Context, url: String): Boolean {
+        val c = get(ctx.applicationContext)
+        val len = androidx.media3.datasource.cache.ContentMetadata.getContentLength(c.getContentMetadata(url))
+        return len > 0 && c.getCachedBytes(url, 0, len) >= len
+    }
+
+    /** A looping player for one video, reading through the cache. */
+    fun player(ctx: Context, url: String): androidx.media3.exoplayer.ExoPlayer {
+        val net = androidx.media3.datasource.DefaultHttpDataSource.Factory().setConnectTimeoutMs(15_000).setReadTimeoutMs(30_000)
+        val source = androidx.media3.datasource.cache.CacheDataSource.Factory().setCache(get(ctx.applicationContext)).setUpstreamDataSourceFactory(net)
+        // Start after 0.5 s of video instead of the default 2.5 s: skin clips are short and the first frame matters most.
+        val buffer = androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(5_000, 30_000, 500, 1_000).build()
+        return androidx.media3.exoplayer.ExoPlayer.Builder(ctx)
+            .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(source))
+            .setLoadControl(buffer)
+            .build()
+            .apply {
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
+                playWhenReady = true
+                prepare()
+            }
+    }
 }
 
 fun megabytes(bytes: Long) = "%.1f MB".format(bytes / 1_048_576.0)

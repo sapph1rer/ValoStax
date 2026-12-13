@@ -147,4 +147,12 @@
     <string name="n_in_night">%1$s VP (−%2$d%%) на ночном рынке</string>
     <string name="coming_soon">Coming soon...</string>
     <string name="coming_soon_sub">Настройки мыши и прицела скоро появятся.</string>
+    <string name="matches">Последние матчи</string>
+    <string name="rr_trend">RR за последние %1$d рейтинговых игр</string>
+    <string name="no_matches">Матчей пока нет</string>
+    <string name="collection">Коллекция</string>
+    <string name="skins_owned">Скинов</string>
+    <string name="est_value">Примерная стоимость</string>
+    <string name="est_value_note">По стандартной цене каждого уровня. Скины из боевого пропуска и бесплатные считаются как 0.</string>
+    <string name="cache_videos_sub">%1$s из %2$s, старые удаляются первыми</string>
 </resources>

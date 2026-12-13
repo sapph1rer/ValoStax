@@ -1,6 +1,5 @@
 package app.valostax
 
-import android.widget.VideoView
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.animateColorAsState
@@ -39,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -232,42 +232,36 @@ private fun SumRow(label: String, rp: Int, strong: Boolean = false) {
     }
 }
 
-/** Plays a skin video from the disk cache, downloading it first; on mobile data only if the settings allow it. */
+/** Plays a skin video while it downloads, through the capped video cache; on mobile data only if the settings allow it. */
 @Composable
 private fun VideoPlayer(url: String, allowCellular: Boolean) {
     val ctx = LocalContext.current.applicationContext
-    var file by remember(url) { mutableStateOf<java.io.File?>(null) }
-    var failed by remember(url) { mutableStateOf(false) }
-    // Asked once per video: cached ones and Wi-Fi play straight away.
-    var go by remember(url) { mutableStateOf(allowCellular || DiskCache.file(ctx, "video", url, ".mp4").length() > 0 || !onCellular(ctx)) }
-    LaunchedEffect(url, go) {
-        if (!go) return@LaunchedEffect
-        file = withContext(Dispatchers.IO) { runCatching { DiskCache.fetch(ctx, "video", url, ".mp4") }.getOrNull() }
-        failed = file == null
-    }
+    // Asked once per video: fully cached ones and Wi-Fi play straight away.
+    var go by remember(url) { mutableStateOf(allowCellular || !onCellular(ctx) || VideoCache.complete(ctx, url)) }
+    var failed by remember(url) { mutableStateOf(!DiskCache.trusted(url)) }
     var ready by remember(url) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().aspectRatio(16 / 9f).clip(RoundedCornerShape(14.dp)).background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
-        val f = file
         when {
+            failed -> Text(stringResource(R.string.video_failed), color = Muted)
             !go -> Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
                 Text(stringResource(R.string.video_cellular_off), color = Muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
                 TextButton({ go = true }) { Text(stringResource(R.string.video_play_once), color = Red, fontWeight = FontWeight.Bold) }
             }
-            failed -> Text(stringResource(R.string.video_failed), color = Muted)
-            f != null -> key(f.path) {
-                AndroidView(
-                    factory = { c ->
-                        VideoView(c).apply {
-                            setOnPreparedListener { mp -> mp.isLooping = true; ready = true; start() }
-                            setOnErrorListener { _, _, _ -> ready = true; true }
-                            setVideoPath(f.path)
-                        }
-                    },
-                    onRelease = { it.stopPlayback() },
-                )
+            else -> key(url) {
+                val player = remember { VideoCache.player(ctx, url) }
+                DisposableEffect(player) {
+                    val l = object : androidx.media3.common.Player.Listener {
+                        override fun onRenderedFirstFrame() { ready = true }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) { failed = true }
+                    }
+                    player.addListener(l)
+                    onDispose { player.release() }
+                }
+                // TextureView, not SurfaceView: it follows the rounded clip.
+                AndroidView({ c -> android.view.TextureView(c).also(player::setVideoTextureView) }, Modifier.fillMaxSize())
             }
         }
         if (go && !failed && !ready) CircularProgressIndicator(color = Red, strokeWidth = 3.dp)

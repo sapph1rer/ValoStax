@@ -147,4 +147,12 @@
     <string name="n_in_night">%1$s VP (ลด %2$d%%) ในตลาดมืด</string>
     <string name="coming_soon">Coming soon...</string>
     <string name="coming_soon_sub">การตั้งค่าเมาส์และเป้าเล็งกำลังจะมาเร็วๆ นี้</string>
+    <string name="matches">แมตช์ล่าสุด</string>
+    <string name="rr_trend">RR ใน %1$d เกมแรงก์ล่าสุด</string>
+    <string name="no_matches">ยังไม่มีแมตช์</string>
+    <string name="collection">คอลเลกชัน</string>
+    <string name="skins_owned">สกินที่มี</string>
+    <string name="est_value">มูลค่าโดยประมาณ</string>
+    <string name="est_value_note">คิดจากราคามาตรฐานของแต่ละระดับ สกินแบทเทิลพาสและสกินฟรีนับเป็น 0</string>
+    <string name="cache_videos_sub">%1$s จาก %2$s ลบอันเก่าสุดก่อนอัตโนมัติ</string>
 </resources>

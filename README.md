@@ -93,9 +93,11 @@ Tapping an alert opens the matching store page. Checks run in the background abo
 
 - Riot ID, region, account level, competitive rank and RR.
 - VP, Radianite and Kingdom Credits balances.
+- **Recent matches**: the last 10 games with map, agent, score, K/D/A and RR change, plus a chart of RR over the last 20 ranked games.
+- **Collection**: skins owned out of every skin in the game, an estimated VP value at standard tier prices, and a breakdown by tier.
 - **Language**: system default, English, Español, Русский, ไทย.
 - **Mobile data**: an option to block video previews on mobile data. Cached videos still play.
-- **Storage**: image and video cache sizes, each with a clear button.
+- **Storage**: image and video cache sizes, each with a clear button. The video cache is capped at 150 MB.
 
 ## Download
 
@@ -135,13 +137,13 @@ Each release is signed with the same ValoStax key, so updates install over the p
 - calls Riot's player-data endpoints: storefront, wallet, entitlements, player loadout, MMR and match history;
 - joins the results with the public catalog from valorant-api.com, so the UI gets names, prices, images and videos in one JSON response.
 
-Every call returns either data or `{"error": ...}`. Expired sessions are flagged, so the UI can send you back to login.
+Every call returns either data or `{"error": ...}`. Expired sessions are flagged. The app then renews the session from the saved Riot cookie and retries once, so you only see the login page when that cookie is gone too. It does the same at startup, without loading the Riot page.
 
 **Loadout writes.** To change a loadout, the core reads the current one, applies one change, and writes it back with a PUT to `personalization/v{2,3}/players/{puuid}/playerloadout`. It uses whichever version your account answers. It never builds a loadout from scratch, so anything the app does not understand is passed back untouched.
 
 **Background checks.** For notifications, the job signs in again with the Riot session cookie kept by the WebView ("Stay signed in"). It reads the store and posts only what changed since the last alert.
 
-**Caching.** Images are cached on disk and decoded at screen size, at most 720 px on the long side. An in-memory LRU is sized by bytes. Videos are downloaded once to the cache and played from the local file.
+**Caching.** Images are cached on disk and decoded at screen size, at most 720 px on the long side. An in-memory LRU is sized by bytes. Videos stream through ExoPlayer and start after about half a second of footage, while a `SimpleCache` keeps up to 150 MB on disk and drops the least recently watched first.
 
 ## Security and privacy
 
@@ -254,7 +256,8 @@ ValoStax/
 |       |   |-- Collection.kt      favourites, search, calendar
 |       |   |-- Loadout.kt         loadout editor
 |       |   |-- Settings.kt        profile tab and app settings
-|       |   |-- System.kt          language, disk cache, notifications, background job
+|       |   |-- Stats.kt           recent matches, RR chart, collection overview
+|       |   |-- System.kt          language, session renewal, caches, notifications, background job
 |       |   `-- NetImage.kt        cached, downsampled image loading
 |       `-- res/                   strings (en, th, es, ru), icons, security configs
 |-- docs/screenshots/
@@ -272,7 +275,6 @@ ValoStax/
 ## Roadmap
 
 - Mouse sensitivity and crosshair profiles, once a working way to read them is found
-- Match history and per-match stats
 - Store history across multiple accounts
 - Home screen widget for the daily store
 

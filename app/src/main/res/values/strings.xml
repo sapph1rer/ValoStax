@@ -148,4 +148,12 @@
     <string name="n_in_night">%1$s VP (−%2$d%%) in your night market</string>
     <string name="coming_soon">Coming soon...</string>
     <string name="coming_soon_sub">Mouse and crosshair settings are on the way.</string>
+    <string name="matches">Recent matches</string>
+    <string name="rr_trend">RR over the last %1$d ranked games</string>
+    <string name="no_matches">No matches yet</string>
+    <string name="collection">Collection</string>
+    <string name="skins_owned">Skins owned</string>
+    <string name="est_value">Estimated value</string>
+    <string name="est_value_note">At the standard price of each tier. Battle pass and free skins count as 0.</string>
+    <string name="cache_videos_sub">%1$s of %2$s, oldest removed first</string>
 </resources>

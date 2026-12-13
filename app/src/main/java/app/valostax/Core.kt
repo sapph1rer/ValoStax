@@ -33,6 +33,7 @@ object Core {
     external fun equip(change: String): String
     /** Logs in again from the WebView's saved Riot cookies, for background checks. */
     external fun logout(): String
+    external fun matches(): String
     external fun reauth(cookies: String): String
 }
 
@@ -109,6 +110,15 @@ data class Loadout(
     val name: String, val card: Card, val cardId: String?, val title: String?, val titleId: String?, val level: Int?,
     val agent: Agent?, val sprays: List<Cosmetic>, val guns: List<Gun>,
 )
+
+data class Match(
+    val id: String, val queue: String, val map: String?, val mapIcon: String?, val agent: String?, val agentIcon: String?,
+    val won: Boolean, val us: Int?, val them: Int?, val kills: Int, val deaths: Int, val assists: Int, val start: Long, val rrDelta: Int?,
+) {
+    val draw get() = us != null && us == them
+}
+/** [rr]: tier * 100 + RR after each ranked game, oldest first. */
+data class Matches(val list: List<Match>, val rr: List<Int>)
 
 data class OwnedChroma(val uuid: String, val name: String, val icon: String?, val swatch: String?)
 data class OwnedSkin(val uuid: String, val name: String, val icon: String?, val level: String, val chromas: List<OwnedChroma>)
@@ -193,6 +203,15 @@ fun parseInventory(o: JSONObject) = Inventory(
     }.toMap(),
 )
 
+fun parseMatches(o: JSONObject) = Matches(
+    list = o.optJSONArray("matches").map {
+        Match(it.optString("id"), it.optString("queue"), it.str("map"), it.str("mapIcon"), it.str("agent"), it.str("agentIcon"),
+            it.optBoolean("won"), it.int("us"), it.int("them"), it.optInt("kills"), it.optInt("deaths"), it.optInt("assists"),
+            it.optLong("start"), it.int("rrDelta"))
+    },
+    rr = o.optJSONArray("rr").let { a -> List(a?.length() ?: 0) { a!!.getInt(it) } },
+)
+
 // ───────────────────────────── local storage ─────────────────────────────
 
 /** What the app keeps on the phone: favourites, opened night-market cards, and a daily-shop diary. */
@@ -255,7 +274,7 @@ class Remote<T>(private val fetch: () -> T) {
         loading = true
         error = null
         try {
-            value = withContext(Dispatchers.IO) { fetch() }
+            value = withContext(Dispatchers.IO) { renewing(fetch) }
         } catch (e: CoreError) {
             if (e.expired) onExpired() else error = e.message
         } catch (e: Exception) {
@@ -282,6 +301,7 @@ class AppState(ctx: Context, val onExpired: () -> Unit) {
     val loadout = Remote { parseLoadout(parse(Core.loadout())) }
     val settings = Remote { parse(Core.settings()) }
     val inventory = Remote { parseInventory(parse(Core.inventory())) }
+    val matches = Remote { parseMatches(parse(Core.matches())) }
     val options = Settings(prefs)
 
     var favs by mutableStateOf(prefs.set("favs"))
@@ -306,7 +326,7 @@ class AppState(ctx: Context, val onExpired: () -> Unit) {
 
     /** Saves one loadout change to Riot; throws CoreError on failure. */
     suspend fun equip(change: JSONObject) {
-        val lo = withContext(Dispatchers.IO) { parseLoadout(parse(Core.equip(change.toString()))) }
+        val lo = withContext(Dispatchers.IO) { renewing { parseLoadout(parse(Core.equip(change.toString()))) } }
         loadout.set(lo)
         // The profile shows the card and title too.
         profile.value?.let { p -> profile.set(p.copy(card = lo.card, title = lo.title)) }
@@ -314,7 +334,7 @@ class AppState(ctx: Context, val onExpired: () -> Unit) {
 
     /** Reloads what was already loaded; tabs not opened yet load on their own when opened. */
     fun refresh(scope: CoroutineScope) {
-        for (r in listOf(store, owned, allSkins, profile, loadout, settings, inventory)) {
+        for (r in listOf(store, owned, allSkins, profile, loadout, settings, inventory, matches)) {
             if (r.value != null || r.error != null) scope.launch { r.load(force = true, onExpired = onExpired) }
         }
     }

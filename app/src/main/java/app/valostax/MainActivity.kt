@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,8 +80,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    var screen by remember { mutableStateOf<Screen>(Screen.Login) }
+    var screen by remember { mutableStateOf<Screen>(Screen.Loading) }
     val scope = rememberCoroutineScope()
+    // Signed in before: renew from the saved cookies straight away, without loading the Riot page.
+    LaunchedEffect(Unit) { screen = if (withContext(Dispatchers.IO) { RiotSession.renew() }) Screen.Home else Screen.Login }
     fun login(access: String, id: String) {
         screen = Screen.Loading
         scope.launch {

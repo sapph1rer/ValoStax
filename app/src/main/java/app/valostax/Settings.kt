@@ -68,11 +68,13 @@ private fun ProfileHome(app: AppState, onLogout: () -> Unit, openNotifications: 
     val ctx = LocalContext.current
     var cacheTick by remember { mutableIntStateOf(0) }
     val imgSize = remember(cacheTick) { DiskCache.size(ctx, "img") }
-    val videoSize = remember(cacheTick) { DiskCache.size(ctx, "video") }
+    val videoSize = remember(cacheTick) { VideoCache.size(ctx) }
     var askLang by remember { mutableStateOf(false) }
     val o = app.options
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Loaded(app.profile, app) { ProfileCard(it) }
+        MatchesSection(app)
+        CollectionSection(app)
 
         GroupTitle(stringResource(R.string.settings))
         Group {
@@ -90,7 +92,9 @@ private fun ProfileHome(app: AppState, onLogout: () -> Unit, openNotifications: 
         GroupTitle(stringResource(R.string.storage))
         Group {
             CacheRow(Icons.Filled.Image, stringResource(R.string.cache_images), imgSize) { DiskCache.clear(ctx, "img"); cacheTick++ }
-            CacheRow(Icons.Filled.Movie, stringResource(R.string.cache_videos), videoSize) { DiskCache.clear(ctx, "video"); cacheTick++ }
+            CacheRow(Icons.Filled.Movie, stringResource(R.string.cache_videos), videoSize, stringResource(R.string.cache_videos_sub, megabytes(videoSize), megabytes(VideoCache.MAX_BYTES))) {
+                VideoCache.clear(ctx); cacheTick++
+            }
         }
 
         Spacer(Modifier.height(20.dp))
@@ -239,7 +243,7 @@ private fun NotificationSettings(app: AppState, onBack: () -> Unit) {
             SwitchRow(Icons.Filled.NightsStay, stringResource(R.string.n_night), stringResource(R.string.n_night_sub), o.notifyNight) { set("n.night", it) }
             SwitchRow(
                 Icons.Filled.AutoAwesome, stringResource(R.string.n_premium), stringResource(R.string.n_premium_sub),
-                o.nightPremiumOnly, enabled = o.notifyNight, indent = true,
+                o.nightPremiumOnly, enabled = o.notifyNight,
             ) { set("n.premium", it) }
         }
         Spacer(Modifier.height(16.dp))
@@ -270,7 +274,7 @@ private fun NotificationSettings(app: AppState, onBack: () -> Unit) {
 // ───────────────────────────── rows ─────────────────────────────
 
 @Composable
-private fun GroupTitle(text: String) {
+fun GroupTitle(text: String) {
     Text(text, Modifier.padding(top = 22.dp, bottom = 8.dp, start = 4.dp), color = Muted, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
 }
 
@@ -280,10 +284,10 @@ private fun Group(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun RowShell(icon: ImageVector, onClick: (() -> Unit)?, indent: Boolean = false, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+private fun RowShell(icon: ImageVector, onClick: (() -> Unit)?, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(enabled, onClick = onClick) else Modifier)
-            .padding(start = if (indent) 36.dp else 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(22.dp), tint = if (enabled) Red else Muted.copy(alpha = 0.4f))
@@ -301,8 +305,8 @@ private fun NavRow(icon: ImageVector, title: String, value: String, onClick: () 
 
 @Composable
 private fun SwitchRow(
-    icon: ImageVector, title: String, sub: String, on: Boolean, enabled: Boolean = true, indent: Boolean = false, onChange: (Boolean) -> Unit,
-) = RowShell(icon, { onChange(!on) }, indent, enabled) {
+    icon: ImageVector, title: String, sub: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit,
+) = RowShell(icon, { onChange(!on) }, enabled) {
     Column(Modifier.weight(1f)) {
         Text(title, color = if (enabled) Ink else Muted, fontWeight = FontWeight.SemiBold)
         Text(sub, color = Muted, style = MaterialTheme.typography.bodySmall)
@@ -315,10 +319,10 @@ private fun SwitchRow(
 }
 
 @Composable
-private fun CacheRow(icon: ImageVector, title: String, bytes: Long, onClear: () -> Unit) = RowShell(icon, null) {
+private fun CacheRow(icon: ImageVector, title: String, bytes: Long, sub: String = megabytes(bytes), onClear: () -> Unit) = RowShell(icon, null) {
     Column(Modifier.weight(1f)) {
         Text(title, color = Ink, fontWeight = FontWeight.SemiBold)
-        Text(megabytes(bytes), color = Muted, style = MaterialTheme.typography.bodySmall)
+        Text(sub, color = Muted, style = MaterialTheme.typography.bodySmall)
     }
     TextButton(onClear, enabled = bytes > 0) { Text(stringResource(R.string.clear), color = if (bytes > 0) Red else Muted, fontWeight = FontWeight.Bold) }
 }

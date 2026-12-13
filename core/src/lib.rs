@@ -280,6 +280,25 @@ pub fn inventory() -> Result<Value, String> {
     Ok(build_inventory(&lo, &weapons, &cat, [&levels, &chromas, &buddies, &sprays, &cards, &titles, &flex]))
 }
 
+/// The last 10 matches, newest first, and the competitive RR history for the chart.
+pub fn matches() -> Result<Value, String> {
+    let (s, pd) = session()?;
+    let c = client();
+    let h = send(riot(c.get(format!("{pd}/match-history/v1/history/{}?startIndex=0&endIndex=10", s.puuid)), &s))?;
+    let comp = send(riot(c.get(format!("{pd}/mmr/v1/players/{}/competitiveupdates?startIndex=0&endIndex=20&queue=competitive", s.puuid)), &s))
+        .unwrap_or_default();
+    let ids: Vec<&str> = arr(&h["History"]).iter().filter_map(|m| m["MatchID"].as_str()).collect();
+    // One bad or rate-limited match is skipped, not the whole list.
+    let (s, pd) = (&s, &pd);
+    let details: Vec<Value> = std::thread::scope(|sc| {
+        let hs: Vec<_> = ids.iter().map(|id| sc.spawn(move || send(riot(c.get(format!("{pd}/match-details/v1/matches/{id}")), s)).unwrap_or_default())).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let agents = va("agents?isPlayableCharacter=true")?;
+    let maps = va("maps")?;
+    Ok(build_matches(&s.puuid, &details, &comp, &agents, &maps))
+}
+
 /// Changes one thing in the loadout and saves it to Riot. Returns the new loadout as `loadout()` does.
 pub fn equip(change: &str) -> Result<Value, String> {
     let (s, pd) = session()?;
@@ -602,6 +621,54 @@ pub fn apply_change(lo: &mut Value, c: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `details`: match-details answers (empty ones are skipped); `comp`: competitiveupdates.
+pub fn build_matches(me: &str, details: &[Value], comp: &Value, agents: &Value, maps: &Value) -> Value {
+    let updates: HashMap<&str, &Value> = arr(&comp["Matches"]).iter().filter_map(|m| Some((m["MatchID"].as_str()?, m))).collect();
+    let by_uuid = |list: &Value, id: &Value| {
+        let id = id.as_str().unwrap_or_default().to_lowercase();
+        arr(list).iter().find(|x| x["uuid"].as_str().is_some_and(|u| u.to_lowercase() == id)).cloned().unwrap_or_default()
+    };
+    let matches: Vec<Value> = details
+        .iter()
+        .filter_map(|m| {
+            let info = &m["matchInfo"];
+            let id = info["matchId"].as_str()?;
+            let p = arr(&m["players"]).iter().find(|p| p["subject"] == me)?;
+            let teams = arr(&m["teams"]);
+            let mine = teams.iter().find(|t| t["teamId"] == p["teamId"]).cloned().unwrap_or_default();
+            // Deathmatch has no other team: no score then.
+            let other = teams.iter().find(|t| t["teamId"] != p["teamId"]);
+            let agent = by_uuid(agents, &p["characterId"]);
+            let map = arr(maps).iter().find(|x| x["mapUrl"] == info["mapId"]).cloned().unwrap_or_default();
+            let st = &p["stats"];
+            Some(json!({
+                "id": id,
+                "queue": info["queueID"],
+                "map": map["displayName"],
+                "mapIcon": first([&map["listViewIcon"], &map["splash"]]),
+                "agent": agent["displayName"],
+                "agentIcon": agent["displayIcon"],
+                "won": mine["won"].as_bool().unwrap_or(false),
+                "us": other.and(mine.get("roundsWon").cloned()),
+                "them": other.map(|t| t["roundsWon"].clone()),
+                "kills": st["kills"], "deaths": st["deaths"], "assists": st["assists"],
+                "start": info["gameStartMillis"],
+                "rrDelta": updates.get(id).map(|u| u["RankedRatingEarned"].clone()),
+            }))
+        })
+        .collect();
+    // Oldest first, ranked games only; tier*100+RR so a rank-up keeps the line going up.
+    let rr: Vec<Value> = arr(&comp["Matches"])
+        .iter()
+        .rev()
+        .filter_map(|u| {
+            let tier = u["TierAfterUpdate"].as_u64().filter(|t| *t > 2)?;
+            Some(json!(tier * 100 + u["RankedRatingAfterUpdate"].as_u64().unwrap_or(0)))
+        })
+        .collect();
+    json!({ "matches": matches, "rr": rr })
+}
+
 pub fn build_store(front: &Value, cat: &Catalog) -> Value {
     let p = &front["SkinsPanelLayout"];
     let daily: Vec<Value> = arr(&p["SingleItemStoreOffers"])
@@ -770,6 +837,7 @@ pub extern "system" fn Java_app_valostax_Core_reauth<'l>(mut env: JNIEnv<'l>, _:
 
 jni_call! {
     Java_app_valostax_Core_logout => logout,
+    Java_app_valostax_Core_matches => matches,
     Java_app_valostax_Core_inventory => inventory,
     Java_app_valostax_Core_store => store,
     Java_app_valostax_Core_owned => owned,
@@ -951,5 +1019,31 @@ mod tests {
         assert_eq!(skins[1]["chromas"].as_array().unwrap().len(), 2, "base + owned pc3");
         assert_eq!(inv["cards"].as_array().unwrap().len(), 2);
         assert_eq!(inv["buddies"][0]["instance"], "i-bl");
+    }
+
+    #[test]
+    fn shapes_matches_with_score_and_rr() {
+        let agents = json!([{ "uuid": "AG", "displayName": "Jett", "displayIcon": "j.png" }]);
+        let maps = json!([{ "mapUrl": "/Game/Maps/Ascent/Ascent", "displayName": "Ascent", "listViewIcon": "a.png" }]);
+        let m = |id: &str, red_won: bool| json!({
+            "matchInfo": { "matchId": id, "mapId": "/Game/Maps/Ascent/Ascent", "queueID": "competitive", "gameStartMillis": 1 },
+            "players": [{ "subject": "me", "teamId": "Red", "characterId": "ag", "stats": { "kills": 20, "deaths": 10, "assists": 5 } }],
+            "teams": [{ "teamId": "Red", "won": red_won, "roundsWon": 13 }, { "teamId": "Blue", "won": !red_won, "roundsWon": 7 }]
+        });
+        let comp = json!({ "Matches": [
+            { "MatchID": "m1", "TierAfterUpdate": 13, "RankedRatingAfterUpdate": 5, "RankedRatingEarned": 18 },
+            { "MatchID": "old", "TierAfterUpdate": 12, "RankedRatingAfterUpdate": 87, "RankedRatingEarned": -15 },
+            { "MatchID": "placement", "TierAfterUpdate": 0, "RankedRatingAfterUpdate": 0 }
+        ]});
+        let out = build_matches("me", &[m("m1", true), Value::Null, m("m2", false)], &comp, &agents, &maps);
+        let ms = out["matches"].as_array().unwrap();
+        assert_eq!(ms.len(), 2, "the failed fetch is skipped");
+        assert_eq!(ms[0]["agent"], "Jett");
+        assert_eq!(ms[0]["map"], "Ascent");
+        assert_eq!((ms[0]["us"].clone(), ms[0]["them"].clone()), (json!(13), json!(7)));
+        assert_eq!(ms[0]["rrDelta"], 18);
+        assert_eq!(ms[1]["won"], false);
+        assert!(ms[1]["rrDelta"].is_null());
+        assert_eq!(out["rr"], json!([1287, 1305]), "oldest first, unranked dropped");
     }
 }

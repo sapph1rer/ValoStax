@@ -147,4 +147,12 @@
     <string name="n_in_night">%1$s VP (−%2$d%%) en tu mercado nocturno</string>
     <string name="coming_soon">Coming soon...</string>
     <string name="coming_soon_sub">Los ajustes de ratón y mira llegarán pronto.</string>
+    <string name="matches">Partidas recientes</string>
+    <string name="rr_trend">RR en las últimas %1$d partidas competitivas</string>
+    <string name="no_matches">Aún no hay partidas</string>
+    <string name="collection">Colección</string>
+    <string name="skins_owned">Skins obtenidas</string>
+    <string name="est_value">Valor estimado</string>
+    <string name="est_value_note">Al precio estándar de cada nivel. Las skins del pase de batalla y gratuitas cuentan como 0.</string>
+    <string name="cache_videos_sub">%1$s de %2$s, se borra lo más antiguo primero</string>
 </resources>
