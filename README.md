@@ -93,10 +93,11 @@ Tapping an alert opens the matching store page. Checks run in the background abo
 
 - Riot ID, region, account level, competitive rank and RR.
 - VP, Radianite and Kingdom Credits balances.
-- **Recent matches**: the last 10 games with map, agent, score, K/D/A and RR change, plus a chart of RR over the last 20 ranked games.
+- **Recent matches**: the last 10 games with map, agent, score, K/D/A and RR change, plus a chart of RR over the last 20 ranked games. Tap a match for the full scoreboard: both teams with names, ranks, ACS, K/D/A, ADR and headshot %, and who won each round.
 - **Collection**: skins owned out of every skin in the game, an estimated VP value at standard tier prices, and a breakdown by tier.
 - **Language**: system default, English, Español, Русский, ไทย.
 - **Mobile data**: an option to block video previews on mobile data. Cached videos still play.
+- **Updates**: on every launch the app checks GitHub Releases. When a newer version is out, it shows the release notes and a download link. The link must point to this repository.
 - **Storage**: image and video cache sizes, each with a clear button. The video cache is capped at 150 MB.
 
 ## Download
@@ -169,7 +170,7 @@ Found a security problem? Please open a private [security advisory](https://gith
 
 | Permission | Why |
 |---|---|
-| `INTERNET` | Talk to Riot and valorant-api.com. |
+| `INTERNET` | Talk to Riot and valorant-api.com, and check GitHub for a newer release. |
 | `ACCESS_NETWORK_STATE` | Tell Wi-Fi from mobile data (for the video setting) and schedule background checks for when a network is available. |
 | `POST_NOTIFICATIONS` | Shop alerts. Asked for only when you turn an alert on. |
 | `RECEIVE_BOOT_COMPLETED` | Keep the background check scheduled after a reboot. |
@@ -256,8 +257,8 @@ ValoStax/
 |       |   |-- Collection.kt      favourites, search, calendar
 |       |   |-- Loadout.kt         loadout editor
 |       |   |-- Settings.kt        profile tab and app settings
-|       |   |-- Stats.kt           recent matches, RR chart, collection overview
-|       |   |-- System.kt          language, session renewal, caches, notifications, background job
+|       |   |-- Stats.kt           recent matches, RR chart, scoreboard, collection overview
+|       |   |-- System.kt          language, session renewal, update check, caches, notifications, background job
 |       |   `-- NetImage.kt        cached, downsampled image loading
 |       `-- res/                   strings (en, th, es, ru), icons, security configs
 |-- docs/screenshots/

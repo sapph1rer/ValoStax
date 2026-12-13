@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +100,12 @@ private fun App() {
         }
     }
 
+    // Every launch: is there a newer release on GitHub?
+    var update by remember { mutableStateOf<Updates.Release?>(null) }
+    val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
+    LaunchedEffect(Unit) { update = withContext(Dispatchers.IO) { runCatching { Updates.latest(version) }.getOrNull() } }
+    update?.let { u -> UpdateDialog(u, version) { update = null } }
+
     AnimatedContent(
         screen,
         contentKey = { it::class },
@@ -112,6 +120,34 @@ private fun App() {
             is Screen.Failed -> FailedScreen(s.message, onRetry = { screen = Screen.Login }, onLogin = { screen = Screen.Login })
         }
     }
+}
+
+@Composable
+private fun UpdateDialog(u: Updates.Release, current: String, onDismiss: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBg,
+        title = { Text(stringResource(R.string.update_title), color = Ink, fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                Text(stringResource(R.string.update_body, u.version, current), color = Ink)
+                // Release notes are Markdown; headings and bold marks are dropped rather than rendered.
+                val notes = u.notes.lines().joinToString("\n") { it.trimStart('#', ' ').replace("**", "").replace("`", "") }.trim()
+                if (notes.isNotEmpty()) Text(
+                    notes, Modifier.padding(top = 12.dp).heightIn(max = 280.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = {
+            Button({
+                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u.url)))
+                onDismiss()
+            }, colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text(stringResource(R.string.update_download)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(stringResource(R.string.update_later), color = Muted) } },
+    )
 }
 
 @Composable

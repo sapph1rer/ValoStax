@@ -34,6 +34,7 @@ object Core {
     /** Logs in again from the WebView's saved Riot cookies, for background checks. */
     external fun logout(): String
     external fun matches(): String
+    external fun matchDetail(id: String): String
     external fun reauth(cookies: String): String
 }
 
@@ -117,6 +118,14 @@ data class Match(
 ) {
     val draw get() = us != null && us == them
 }
+data class Player(
+    val name: String, val tag: String, val me: Boolean, val agent: String?, val agentIcon: String?, val rank: String?, val rankIcon: String?,
+    val kills: Int, val deaths: Int, val assists: Int, val acs: Int, val adr: Int, val hs: Int?,
+)
+data class Team(val won: Boolean, val rounds: Int?, val mine: Boolean, val players: List<Player>)
+/** [rounds]: per round, true when your team won it. */
+data class MatchDetail(val map: String?, val splash: String?, val queue: String, val start: Long, val lengthMs: Long, val teams: List<Team>, val rounds: List<Boolean>)
+
 /** [rr]: tier * 100 + RR after each ranked game, oldest first. */
 data class Matches(val list: List<Match>, val rr: List<Int>)
 
@@ -210,6 +219,17 @@ fun parseMatches(o: JSONObject) = Matches(
             it.optLong("start"), it.int("rrDelta"))
     },
     rr = o.optJSONArray("rr").let { a -> List(a?.length() ?: 0) { a!!.getInt(it) } },
+)
+
+fun parseMatchDetail(o: JSONObject) = MatchDetail(
+    map = o.str("map"), splash = o.str("splash"), queue = o.optString("queue"), start = o.optLong("start"), lengthMs = o.optLong("lengthMs"),
+    teams = o.optJSONArray("teams").map { t ->
+        Team(t.optBoolean("won"), t.int("rounds"), t.optBoolean("mine"), t.optJSONArray("players").map {
+            Player(it.optString("name"), it.optString("tag"), it.optBoolean("me"), it.str("agent"), it.str("agentIcon"), it.str("rank"), it.str("rankIcon"),
+                it.optInt("kills"), it.optInt("deaths"), it.optInt("assists"), it.optInt("acs"), it.optInt("adr"), it.int("hs"))
+        })
+    },
+    rounds = o.optJSONArray("rounds").map { it.optBoolean("mine") },
 )
 
 // ───────────────────────────── local storage ─────────────────────────────

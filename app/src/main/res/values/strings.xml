@@ -156,4 +156,14 @@
     <string name="est_value">Estimated value</string>
     <string name="est_value_note">At the standard price of each tier. Battle pass and free skins count as 0.</string>
     <string name="cache_videos_sub">%1$s of %2$s, oldest removed first</string>
+    <string name="minutes">%1$d min</string>
+    <string name="rounds">Rounds</string>
+    <string name="team_yours">Your team</string>
+    <string name="team_enemy">Enemy team</string>
+    <string name="won">WIN</string>
+    <string name="lost">LOSS</string>
+    <string name="update_title">Update available</string>
+    <string name="update_body">Version %1$s is out. You have %2$s.</string>
+    <string name="update_download">Download</string>
+    <string name="update_later">Later</string>
 </resources>

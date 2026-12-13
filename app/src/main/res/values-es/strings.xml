@@ -155,4 +155,14 @@
     <string name="est_value">Valor estimado</string>
     <string name="est_value_note">Al precio estándar de cada nivel. Las skins del pase de batalla y gratuitas cuentan como 0.</string>
     <string name="cache_videos_sub">%1$s de %2$s, se borra lo más antiguo primero</string>
+    <string name="minutes">%1$d min</string>
+    <string name="rounds">Rondas</string>
+    <string name="team_yours">Tu equipo</string>
+    <string name="team_enemy">Equipo rival</string>
+    <string name="won">VICTORIA</string>
+    <string name="lost">DERROTA</string>
+    <string name="update_title">Actualización disponible</string>
+    <string name="update_body">Ya está la versión %1$s. Tienes la %2$s.</string>
+    <string name="update_download">Descargar</string>
+    <string name="update_later">Más tarde</string>
 </resources>

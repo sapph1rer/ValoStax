@@ -60,6 +60,45 @@ fun <T> renewing(f: () -> T): T = try {
     if (e.expired && RiotSession.renew()) f() else throw e
 }
 
+// ───────────────────────────── updates ─────────────────────────────
+
+/** Checks GitHub Releases for a newer version; the APK itself downloads in the browser. */
+object Updates {
+    private const val REPO = "https://github.com/sapph1rer/ValoStax/"
+    data class Release(val version: String, val notes: String, val url: String)
+
+    /** Blocking. Null when up to date, offline, or the answer looks wrong. */
+    fun latest(current: String): Release? {
+        val conn = (URL("https://api.github.com/repos/sapph1rer/ValoStax/releases/latest").openConnection() as java.net.HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Accept", "application/vnd.github+json")
+        }
+        val o = try {
+            org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
+        val tag = o.optString("tag_name").removePrefix("v")
+        if (!newer(tag, current)) return null
+        val apk = o.optJSONArray("assets").map { it }.firstOrNull { it.optString("name").endsWith(".apk") }?.optString("browser_download_url")
+        // Only ever send the user to this repository.
+        val url = (apk ?: o.optString("html_url")).takeIf { it.startsWith(REPO) } ?: return null
+        return Release(tag, o.optString("body"), url)
+    }
+
+    /** "0.10.0" > "0.9.1"; anything after a "-" is ignored. */
+    fun newer(a: String, b: String): Boolean {
+        val x = a.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val y = b.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val c = x.getOrElse(i) { 0 }.compareTo(y.getOrElse(i) { 0 })
+            if (c != 0) return c > 0
+        }
+        return false
+    }
+}
+
 // ───────────────────────────── disk cache ─────────────────────────────
 
 object DiskCache {

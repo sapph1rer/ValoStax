@@ -155,4 +155,14 @@
     <string name="est_value">มูลค่าโดยประมาณ</string>
     <string name="est_value_note">คิดจากราคามาตรฐานของแต่ละระดับ สกินแบทเทิลพาสและสกินฟรีนับเป็น 0</string>
     <string name="cache_videos_sub">%1$s จาก %2$s ลบอันเก่าสุดก่อนอัตโนมัติ</string>
+    <string name="minutes">%1$d นาที</string>
+    <string name="rounds">รอบ</string>
+    <string name="team_yours">ทีมคุณ</string>
+    <string name="team_enemy">ทีมศัตรู</string>
+    <string name="won">ชนะ</string>
+    <string name="lost">แพ้</string>
+    <string name="update_title">มีอัปเดตใหม่</string>
+    <string name="update_body">เวอร์ชัน %1$s ออกแล้ว ตอนนี้คุณใช้ %2$s</string>
+    <string name="update_download">ดาวน์โหลด</string>
+    <string name="update_later">ไว้ทีหลัง</string>
 </resources>

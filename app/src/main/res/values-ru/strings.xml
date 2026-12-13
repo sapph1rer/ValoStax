@@ -155,4 +155,14 @@
     <string name="est_value">Примерная стоимость</string>
     <string name="est_value_note">По стандартной цене каждого уровня. Скины из боевого пропуска и бесплатные считаются как 0.</string>
     <string name="cache_videos_sub">%1$s из %2$s, старые удаляются первыми</string>
+    <string name="minutes">%1$d мин</string>
+    <string name="rounds">Раунды</string>
+    <string name="team_yours">Ваша команда</string>
+    <string name="team_enemy">Команда противника</string>
+    <string name="won">ПОБЕДА</string>
+    <string name="lost">ПОРАЖЕНИЕ</string>
+    <string name="update_title">Доступно обновление</string>
+    <string name="update_body">Вышла версия %1$s. У вас %2$s.</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_later">Позже</string>
 </resources>

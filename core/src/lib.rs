@@ -296,7 +296,39 @@ pub fn matches() -> Result<Value, String> {
     });
     let agents = va("agents?isPlayableCharacter=true")?;
     let maps = va("maps")?;
-    Ok(build_matches(&s.puuid, &details, &comp, &agents, &maps))
+    let out = build_matches(&s.puuid, &details, &comp, &agents, &maps);
+    // Kept for the scoreboard, so opening a match needs no second download.
+    *MATCHES.lock().unwrap() = details.into_iter().filter_map(|m| Some((m["matchInfo"]["matchId"].as_str()?.to_string(), m))).collect();
+    Ok(out)
+}
+
+static MATCHES: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+
+/// The full scoreboard of one match: both teams, every player's stats, and who won each round.
+pub fn match_detail(id: &str) -> Result<Value, String> {
+    let (s, pd) = session()?;
+    let cached = MATCHES.lock().unwrap().iter().find(|(k, _)| k == id).map(|(_, m)| m.clone());
+    let mut m = match cached {
+        Some(m) => m,
+        None => send(riot(client().get(format!("{pd}/match-details/v1/matches/{id}")), &s))?,
+    };
+    // Match details leave names blank now; the name service still answers. Without it the table shows agents.
+    let ids: Vec<&Value> = arr(&m["players"]).iter().map(|p| &p["subject"]).collect();
+    if let Ok(names) = send(riot(client().put(format!("{pd}/name-service/v2/players")), &s).json(&ids)) {
+        if let Some(players) = m["players"].as_array_mut() {
+            for p in players {
+                if let Some(n) = arr(&names).iter().find(|n| n["Subject"] == p["subject"]) {
+                    p["gameName"] = n["GameName"].clone();
+                    p["tagLine"] = n["TagLine"].clone();
+                }
+            }
+        }
+    }
+    let agents = va("agents?isPlayableCharacter=true")?;
+    let maps = va("maps")?;
+    let tiers = va("competitivetiers")?;
+    let tiers = tiers.as_array().and_then(|t| t.last()).map(|t| t["tiers"].clone()).unwrap_or_default();
+    Ok(build_match_detail(&s.puuid, &m, &agents, &maps, &tiers))
 }
 
 /// Changes one thing in the loadout and saves it to Riot. Returns the new loadout as `loadout()` does.
@@ -669,6 +701,73 @@ pub fn build_matches(me: &str, details: &[Value], comp: &Value, agents: &Value, 
     json!({ "matches": matches, "rr": rr })
 }
 
+pub fn build_match_detail(me: &str, m: &Value, agents: &Value, maps: &Value, tiers: &Value) -> Value {
+    let info = &m["matchInfo"];
+    let by = |list: &Value, key: &str, id: &Value| {
+        let id = id.as_str().unwrap_or_default().to_lowercase();
+        arr(list).iter().find(|x| x[key].as_str().is_some_and(|u| u.to_lowercase() == id)).cloned().unwrap_or_default()
+    };
+    let map = arr(maps).iter().find(|x| x["mapUrl"] == info["mapId"]).cloned().unwrap_or_default();
+    let rounds = arr(&m["roundResults"]);
+    let played = rounds.len().max(1) as f64;
+    // Headshots and damage only exist per round.
+    let mut shots: HashMap<&str, [u64; 3]> = HashMap::new();
+    for r in rounds {
+        for ps in arr(&r["playerStats"]) {
+            let Some(who) = ps["subject"].as_str() else { continue };
+            let e = shots.entry(who).or_default();
+            for d in arr(&ps["damage"]) {
+                e[0] += d["headshots"].as_u64().unwrap_or(0);
+                e[1] += d["headshots"].as_u64().unwrap_or(0) + d["bodyshots"].as_u64().unwrap_or(0) + d["legshots"].as_u64().unwrap_or(0);
+                e[2] += d["damage"].as_u64().unwrap_or(0);
+            }
+        }
+    }
+    let mine = arr(&m["players"]).iter().find(|p| p["subject"] == me).map(|p| p["teamId"].clone()).unwrap_or_default();
+    let mut team_ids: Vec<Value> = Vec::new();
+    for p in arr(&m["players"]) {
+        if !team_ids.contains(&p["teamId"]) {
+            team_ids.push(p["teamId"].clone());
+        }
+    }
+    // Your team first.
+    team_ids.sort_by_key(|t| *t != mine);
+    let teams: Vec<Value> = team_ids
+        .iter()
+        .map(|tid| {
+            let t = arr(&m["teams"]).iter().find(|t| &t["teamId"] == tid).cloned().unwrap_or_default();
+            let mut players: Vec<Value> = arr(&m["players"])
+                .iter()
+                .filter(|p| &p["teamId"] == tid)
+                .map(|p| {
+                    let st = &p["stats"];
+                    let who = p["subject"].as_str().unwrap_or_default();
+                    let [hs, hits, dmg] = shots.get(who).copied().unwrap_or_default();
+                    let agent = by(agents, "uuid", &p["characterId"]);
+                    let rank = arr(tiers).iter().find(|x| x["tier"] == p["competitiveTier"]).cloned().unwrap_or_default();
+                    json!({
+                        "name": p["gameName"], "tag": p["tagLine"], "me": who == me,
+                        "agent": agent["displayName"], "agentIcon": agent["displayIcon"],
+                        "rank": rank["tierName"], "rankIcon": rank["smallIcon"],
+                        "kills": st["kills"], "deaths": st["deaths"], "assists": st["assists"],
+                        "acs": (st["score"].as_f64().unwrap_or(0.0) / played).round(),
+                        "adr": (dmg as f64 / played).round(),
+                        "hs": if hits > 0 { json!((hs as f64 * 100.0 / hits as f64).round()) } else { Value::Null },
+                    })
+                })
+                .collect();
+            players.sort_by(|a, b| b["acs"].as_f64().partial_cmp(&a["acs"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
+            json!({ "id": tid, "won": t["won"].as_bool().unwrap_or(false), "rounds": t["roundsWon"], "mine": *tid == mine, "players": players })
+        })
+        .collect();
+    json!({
+        "map": map["displayName"], "splash": first([&map["splash"], &map["listViewIcon"]]),
+        "queue": info["queueID"], "start": info["gameStartMillis"], "lengthMs": info["gameLengthMillis"],
+        "teams": teams,
+        "rounds": rounds.iter().map(|r| json!({ "mine": r["winningTeam"] == mine, "how": r["roundResult"] })).collect::<Vec<_>>(),
+    })
+}
+
 pub fn build_store(front: &Value, cat: &Catalog) -> Value {
     let p = &front["SkinsPanelLayout"];
     let daily: Vec<Value> = arr(&p["SingleItemStoreOffers"])
@@ -827,6 +926,12 @@ macro_rules! jni_call {
 pub extern "system" fn Java_app_valostax_Core_equip<'l>(mut env: JNIEnv<'l>, _: JObject<'l>, change: JString<'l>) -> jstring {
     let c = jstr(&mut env, &change);
     ret(&mut env, move || equip(&c))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_valostax_Core_matchDetail<'l>(mut env: JNIEnv<'l>, _: JObject<'l>, id: JString<'l>) -> jstring {
+    let id = jstr(&mut env, &id);
+    ret(&mut env, move || match_detail(&id))
 }
 
 #[unsafe(no_mangle)]
@@ -1045,5 +1150,32 @@ mod tests {
         assert_eq!(ms[1]["won"], false);
         assert!(ms[1]["rrDelta"].is_null());
         assert_eq!(out["rr"], json!([1287, 1305]), "oldest first, unranked dropped");
+    }
+
+    #[test]
+    fn scoreboard_puts_my_team_first_with_acs_and_headshots() {
+        let agents = json!([{ "uuid": "ag", "displayName": "Jett" }]);
+        let tiers = json!([{ "tier": 13, "tierName": "GOLD 2", "smallIcon": "g.png" }]);
+        let p = |id: &str, team: &str, score: u64| json!({ "subject": id, "teamId": team, "gameName": id, "tagLine": "TH", "characterId": "AG",
+            "competitiveTier": 13, "stats": { "score": score, "kills": 1, "deaths": 2, "assists": 3 } });
+        let m = json!({
+            "matchInfo": { "matchId": "m", "mapId": "x", "queueID": "competitive" },
+            "players": [p("foe", "Blue", 4000), p("me", "Red", 2000), p("mate", "Red", 6000)],
+            "teams": [{ "teamId": "Red", "won": true, "roundsWon": 2 }, { "teamId": "Blue", "won": false, "roundsWon": 0 }],
+            "roundResults": [
+                { "winningTeam": "Red", "roundResult": "Eliminated", "playerStats": [{ "subject": "me", "damage": [{ "headshots": 1, "bodyshots": 3, "legshots": 0, "damage": 150 }] }] },
+                { "winningTeam": "Red", "roundResult": "Bomb defused", "playerStats": [] }
+            ]
+        });
+        let d = build_match_detail("me", &m, &agents, &json!([]), &tiers);
+        let red = &d["teams"][0];
+        assert_eq!(red["mine"], true);
+        assert_eq!(red["players"][0]["name"], "mate", "sorted by ACS");
+        assert_eq!(red["players"][1]["acs"], 1000.0);
+        assert_eq!(red["players"][1]["hs"], 25.0);
+        assert_eq!(red["players"][1]["adr"], 75.0);
+        assert_eq!(red["players"][1]["rank"], "GOLD 2");
+        assert_eq!(d["teams"][1]["rounds"], 0);
+        assert_eq!(d["rounds"], json!([{ "mine": true, "how": "Eliminated" }, { "mine": true, "how": "Bomb defused" }]));
     }
 }
